@@ -1689,8 +1689,10 @@ fn handle_tray_command_safe(cell: &RefCell<LauncherApp>, cmd: u32) {
             open_item(&p.to_string_lossy());
         }
         CMD_TRAY_SETTINGS => {
-            if let Ok(app) = cell.try_borrow() {
-                show_settings_window(app.hwnd, app.config.clone());
+            let info = cell.try_borrow().ok().map(|a| (a.hwnd, a.config.clone()));
+            if let Some((h, cfg)) = info {
+                hide_launcher_safe(cell);
+                show_settings_window(h, cfg);
             }
         }
         CMD_TRAY_ABOUT => {
