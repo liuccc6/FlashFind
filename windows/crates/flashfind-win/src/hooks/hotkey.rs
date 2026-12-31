@@ -23,6 +23,8 @@ pub const WM_FF_INDEX_UPDATED: u32 = WM_APP + 13;
 pub const WM_FF_TRAY_EVENT: u32 = WM_APP + 14;
 pub const WM_FF_QUICK_SWITCH_PICK: u32 = WM_APP + 15;
 pub const WM_FF_SEARCH_READY: u32 = WM_APP + 16;
+pub const WM_FF_SETTINGS_CHANGED: u32 = WM_APP + 17;
+pub const WM_FF_TRY_QUERY: u32 = WM_APP + 18;
 
 static TARGET_HWND: AtomicIsize = AtomicIsize::new(0);
 static ENABLE_DOUBLE_CTRL: AtomicBool = AtomicBool::new(true);

@@ -29,7 +29,7 @@
 | 对比维度 | ⚡ 闪搜 FlashFind（Windows Rust） | Listary 6 | Everything | 手机自带文件管理 |
 | :--- | :---: | :---: | :---: | :---: |
 | **常驻内存占用** | **极低（隐藏常驻仅 ~2~15 MB，20B/文件紧凑索引）** | 80~200+ MB | 极低 | 一般 |
-| **单文件体积** | **1.87 MB 单 exe（零 WebView/Electron）** | ~60+ MB | ~2 MB | 系统内置 |
+| **单文件体积** | **~2.8 MB 单 exe（零 WebView/Electron，内置正则引擎）** | ~60+ MB | ~2 MB | 系统内置 |
 | **联网与隐私** | **双端 100% 纯离线零联网（APK 彻底无 INTERNET 权限）** | 需联网授权/更新 | 本地离线 | 常含广告/云推送 |
 | **刚保存文件置顶** | **双端打开默认按修改时间倒序，刚存文件第 1 秒直出** | 空白框无内容 | 需手动改排序 | 层级深难翻找 |
 | **中文拼音与首字母** | **全拼 + 首字母 + 多音字 + 驼峰缩写全免费** | 部分支持 | 需额外插件 | 支持较弱 |
@@ -45,8 +45,8 @@
 
 | 平台 | 文件名 | 特点说明 |
 | :--- | :--- | :--- |
-| **🪟 Windows 10/11 x64** | `FlashFind.exe` | **1.87 MB 纯原生绿色单文件**，支持一键「开机自启」与可选免 UAC 本地 NTFS 后台索引服务 |
-| **📱 Android 8.0+** | `FlashFind-Android-release.apk` | **1.75 MB 签名安装包**，仅申请本地存储权限，彻底无联网权限，打开即按保存时间倒序找文件 |
+| **🪟 Windows 10/11 x64** | `FlashFind.exe` | **2.84 MB 纯原生绿色单文件**，支持暗/亮主题热切换、一键「开机自启」、完整高级语法搜索与可选免 UAC 本地 NTFS 后台服务 |
+| **📱 Android 8.0+** | `FlashFind-Android-release.apk` | **1.77 MB 签名安装包**，仅申请本地存储权限，彻底无联网权限，打开即按保存时间倒序找文件，支持浅/暗主题与高级语法 |
 
 ---
 
@@ -54,16 +54,37 @@
 
 <table>
   <tr>
-    <td align="center" width="55%">
-      <img src="docs/images/win_main.png" alt="闪搜 Windows 主界面与历史联想" />
-      <br /><sub><b>Windows 原生 Direct2D 暗色主界面 · 拼音高亮 · 搜索历史前缀联想 · 一键开机自启</b></sub>
+    <td align="center" width="50%">
+      <img src="docs/images/win_main.png" alt="闪搜暗色主界面与历史联想" />
+      <br /><sub><b>暗色主界面 · 拼音高亮 · 搜索历史前缀联想 · 一键打开设置</b></sub>
     </td>
-    <td align="center" width="45%">
-      <img src="docs/images/win_about.png" alt="闪搜开机自启与联系作者窗口" />
-      <br /><sub><b>内置开机自启 / NTFS 服务管理与离线联系作者窗口</b></sub>
+    <td align="center" width="50%">
+      <img src="docs/images/win_light.png" alt="闪搜亮色简约主题" />
+      <br /><sub><b>亮色主题 · 设置内一键暗色 / 亮色 / 跟随系统实时热切换</b></sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" colspan="2">
+      <img src="docs/images/win_settings.png" width="76%" alt="闪搜设置与高级搜索语法教学" />
+      <br /><sub><b>⚙ 设置中心 · 外观主题热切换 · 开机自启开关 · 内置高级搜索语法交互教学（点击示例直接试用）</b></sub>
     </td>
   </tr>
 </table>
+
+---
+
+## 📖 高级搜索语法速查（参考 Everything / Listary，可在设置中随时开关）
+
+| 语法能力 | 示例 | 说明 |
+| :--- | :--- | :--- |
+| **与 / 或逻辑** | `2026 发票` / `pdf \| docx` | 空格表示同时包含（AND），`\|` 或 `OR` 表示匹配任一条件 |
+| **精确短语** | `"工作 总结"` | 双引号内按字面连续精确匹配，含空格词不被拆开 |
+| **通配符 `*` `?`** | `2026*.pdf` / `doc_202?.txt` | `*` 匹配任意多字符，`?` 匹配任意单个字符 |
+| **正则表达式** | `regex:^2026.*\.(pdf\|docx)$` | `regex:` 或 `re:` 完整正则匹配（Listary Pro 级能力全免费） |
+| **扩展名 / 分类** | `ext:pdf;docx` / `doc:` / `img:` / `folder:` | 快捷过滤文档、图片、视频、音频、压缩包、代码、应用与目录 |
+| **修改时间 `dm:`** | `dm:today` / `dm:7d` / `dm:2026-12` / `dm:>2026-12-01` | 按今天、昨天、近 N 天或具体年月日期范围筛选 |
+| **大小区间 `size:`** | `size:>10mb` / `size:<500kb` / `size:1mb..50mb` / `size:empty` | 精准查找超大文件、空文件或指定体积区间 |
+| **路径 / 精确 / 排除** | `path:desktop !tmp` / `exact:README.md` | `path:` 限定目录，`exact:` 精准匹配全名，`!` 排除干扰项 |
 
 ---
 
@@ -82,7 +103,7 @@
   - **右侧分屏快速预览（`Alt+P`）**：Windows 内置 WIC 图片预览 + 文本/代码预览 + 文件夹内容概览；
   - **动作菜单（`→` / `Tab` / 右键）**：打开、定位选中、`Ctrl+C` 真文件复制（直接粘贴发微信）、复制路径、打开终端、移入回收站、属性与 `config.toml` 自定义命令；
   - **内建本地计算器**：直接输入 `(128+64)*3.5`、`sqrt(144)`、`0xff+1` 回车复制结果；
-  - **开机静默自启动**：主界面右上角与托盘菜单均可一键开启/关闭。
+  - **开机静默自启动 & 暗色/亮色主题热切换**：点击右上角 **`⚙ 设置`** 一键切换 `跟随系统 / 暗色 / 亮色`、开关开机自启与高级搜索语法（内置交互教学点击示例即试）。
 
 ### 📱 Android 端（纯 Kotlin + Jetpack Compose · 彻底零联网）
 - **系统级隐私保证**：`AndroidManifest.xml` 中**只申请存储权限**（`MANAGE_EXTERNAL_STORAGE` 及旧版兼容读写权限），显式通过 `tools:node="remove"` 剥离 `INTERNET` / `ACCESS_NETWORK_STATE` / `ACCESS_WIFI_STATE` / `POST_NOTIFICATIONS`，**无任何网络库依赖**，可在手机“应用详情 → 权限管理”亲自核验。

@@ -89,7 +89,6 @@ pub struct RenderView<'a> {
     pub filter_tab: FilterTab,
     pub sort_mode: SortMode,
     pub show_preview: bool,
-    pub autostart_enabled: bool,
     pub history_suggestions: &'a [String],
     pub calc: Option<&'a CalcResult>,
     pub results: &'a [SearchResult],
@@ -133,7 +132,7 @@ pub struct Renderer {
     preview_bitmap: Option<(String, ID2D1Bitmap)>,
     pub pill_hitboxes: Vec<PillHitBox>,
     pub history_hitboxes: Vec<HistoryHitBox>,
-    pub autostart_btn_rect: D2D_RECT_F,
+    pub settings_btn_rect: D2D_RECT_F,
     pub about_btn_rect: D2D_RECT_F,
     pub sort_btn_rect: D2D_RECT_F,
     pub preview_btn_rect: D2D_RECT_F,
@@ -173,7 +172,7 @@ impl Renderer {
                 preview_bitmap: None,
                 pill_hitboxes: Vec::new(),
                 history_hitboxes: Vec::new(),
-                autostart_btn_rect: D2D_RECT_F::default(),
+                settings_btn_rect: D2D_RECT_F::default(),
                 about_btn_rect: D2D_RECT_F::default(),
                 sort_btn_rect: D2D_RECT_F::default(),
                 preview_btn_rect: D2D_RECT_F::default(),
@@ -265,41 +264,37 @@ impl Renderer {
                 draw_text(&rt, glyph, &self.fmt_calc, D2D_RECT_F { left: 22.0, top: 12.0, right: 52.0, bottom: HEADER_HEIGHT - 10.0 }, &acc_br);
             }
 
-            // Right header interactive pills: [开机自启] + [联系/关于]
+            // Right header interactive pills: [⚙ 设置] + [💬 联系]
             self.about_btn_rect = D2D_RECT_F {
-                left: view.width - 102.0,
+                left: view.width - 96.0,
                 top: 19.0,
                 right: view.width - 22.0,
                 bottom: HEADER_HEIGHT - 17.0,
             };
-            self.autostart_btn_rect = D2D_RECT_F {
-                left: self.about_btn_rect.left - 88.0,
+            self.settings_btn_rect = D2D_RECT_F {
+                left: self.about_btn_rect.left - 78.0,
                 top: 19.0,
                 right: self.about_btn_rect.left - 6.0,
                 bottom: HEADER_HEIGHT - 17.0,
             };
 
-            if let (Ok(soft_br), Ok(acc_br), Ok(rec_br), Ok(pill_bg_br), Ok(sec_br)) = (
+            if let (Ok(soft_br), Ok(acc_br), Ok(pill_bg_br), Ok(sec_br)) = (
                 rt.CreateSolidColorBrush(&p.accent_soft, None),
                 rt.CreateSolidColorBrush(&p.accent, None),
-                rt.CreateSolidColorBrush(&p.badge_recent, None),
                 rt.CreateSolidColorBrush(&p.pill_bg, None),
                 rt.CreateSolidColorBrush(&p.text_secondary, None),
             ) {
-                let auto_bg = if view.autostart_enabled { &soft_br } else { &pill_bg_br };
-                let auto_fg = if view.autostart_enabled { &rec_br } else { &sec_br };
-                let auto_txt = if view.autostart_enabled { "✓ 已自启" } else { "开机自启" };
                 rt.FillRoundedRectangle(
-                    &D2D1_ROUNDED_RECT { rect: self.autostart_btn_rect, radiusX: 10.0, radiusY: 10.0 },
-                    auto_bg,
+                    &D2D1_ROUNDED_RECT { rect: self.settings_btn_rect, radiusX: 10.0, radiusY: 10.0 },
+                    &pill_bg_br,
                 );
-                draw_text(&rt, auto_txt, &self.fmt_pill, self.autostart_btn_rect, auto_fg);
+                draw_text(&rt, "⚙ 设置", &self.fmt_pill, self.settings_btn_rect, &sec_br);
 
                 rt.FillRoundedRectangle(
                     &D2D1_ROUNDED_RECT { rect: self.about_btn_rect, radiusX: 10.0, radiusY: 10.0 },
                     &soft_br,
                 );
-                draw_text(&rt, "💬 联系/关于", &self.fmt_pill, self.about_btn_rect, &acc_br);
+                draw_text(&rt, "💬 联系", &self.fmt_pill, self.about_btn_rect, &acc_br);
             }
 
             // 3. Filter Pills Strip

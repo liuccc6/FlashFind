@@ -22,7 +22,8 @@ pub const CMD_TRAY_SERVICE: u32 = 4004;
 pub const CMD_TRAY_AUTOSTART: u32 = 4005;
 pub const CMD_TRAY_CONFIG: u32 = 4006;
 pub const CMD_TRAY_ABOUT: u32 = 4007;
-pub const CMD_TRAY_EXIT: u32 = 4008;
+pub const CMD_TRAY_SETTINGS: u32 = 4008;
+pub const CMD_TRAY_EXIT: u32 = 4009;
 
 /// Loads our embedded custom high-end FlashFind icon (Resource ID 1), falling back gracefully.
 pub fn load_app_icon() -> HICON {
@@ -97,6 +98,7 @@ impl TrayIcon {
                 },
                 svc_installed,
             );
+            add_item(CMD_TRAY_SETTINGS, "⚙ 设置（主题 / 自启 / 高级语法教学）", false);
             add_item(CMD_TRAY_AUTOSTART, "开机静默自启动", is_autostart_enabled());
             add_item(CMD_TRAY_CONFIG, "打开配置文件 (config.toml)", false);
             add_item(CMD_TRAY_ABOUT, "💬 关于闪搜 · 联系作者与赞赏", false);

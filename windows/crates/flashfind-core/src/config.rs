@@ -53,6 +53,9 @@ pub struct AppConfig {
     /// Show preview pane by default.
     #[serde(default)]
     pub show_preview_pane: bool,
+    /// Enable advanced search syntax (|, "...", * / ?, regex:, dm:, size:, path:, exact:, ext:, !).
+    #[serde(default = "default_true")]
+    pub enable_advanced_syntax: bool,
     /// Color theme.
     #[serde(default)]
     pub theme: ThemeMode,
@@ -116,6 +119,7 @@ impl Default for AppConfig {
             enable_explorer_fayt: true,
             hide_noise_in_recent: true,
             show_preview_pane: false,
+            enable_advanced_syntax: true,
             theme: ThemeMode::Auto,
             max_results: default_max_results(),
             favorite_folders: Vec::new(),

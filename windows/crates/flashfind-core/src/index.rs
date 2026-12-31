@@ -7,7 +7,9 @@
 
 use crate::frecency::FrecencyStore;
 use crate::pinyin_match::{contains_cjk, match_name_or_pinyin, match_score_only};
-use crate::query::{parse_query, SizeFilter, TimeFilter};
+use crate::query::{
+    parse_query_with_mode, NameMatcher, QueryBranch, SizeFilter, TimeFilter,
+};
 use rayon::prelude::*;
 use std::collections::HashMap;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -625,8 +627,7 @@ impl CompactIndex {
         self.large_sizes.shrink_to_fit();
     }
 
-    /// Executes a read-only (`&self`) search query — never requires an exclusive write lock!
-    /// Returns newest recently modified files from `recent_cache` when empty.
+    /// Executes a read-only (`&self`) search query with advanced syntax enabled by default.
     pub fn search(
         &self,
         raw_query: &str,
@@ -638,18 +639,51 @@ impl CompactIndex {
         limit: usize,
         frecency: Option<&FrecencyStore>,
     ) -> Vec<SearchResult> {
-        let mut parsed = parse_query(raw_query);
-        if let Some(cat) = category_override {
-            parsed.category = Some(cat);
-            if cat != FileCategory::App {
-                parsed.only_files = true;
+        self.search_with_syntax(
+            raw_query,
+            sort_mode,
+            category_override,
+            only_dirs_override,
+            only_apps_override,
+            hide_noise_when_empty,
+            true,
+            limit,
+            frecency,
+        )
+    }
+
+    /// Executes a read-only (`&self`) search query with explicit advanced syntax toggle.
+    pub fn search_with_syntax(
+        &self,
+        raw_query: &str,
+        sort_mode: SortMode,
+        category_override: Option<FileCategory>,
+        only_dirs_override: bool,
+        only_apps_override: bool,
+        hide_noise_when_empty: bool,
+        advanced_syntax: bool,
+        limit: usize,
+        frecency: Option<&FrecencyStore>,
+    ) -> Vec<SearchResult> {
+        let mut parsed = parse_query_with_mode(raw_query, advanced_syntax);
+        if parsed.branches.is_empty()
+            && (category_override.is_some() || only_dirs_override || only_apps_override)
+        {
+            parsed.branches.push(QueryBranch::default());
+        }
+        for b in &mut parsed.branches {
+            if let Some(cat) = category_override {
+                b.category = Some(cat);
+                if cat != FileCategory::App {
+                    b.only_files = true;
+                }
             }
-        }
-        if only_dirs_override {
-            parsed.only_dirs = true;
-        }
-        if only_apps_override {
-            parsed.only_apps = true;
+            if only_dirs_override {
+                b.only_dirs = true;
+            }
+            if only_apps_override {
+                b.only_apps = true;
+            }
         }
 
         let now_secs = SystemTime::now()
@@ -673,13 +707,12 @@ impl CompactIndex {
                 .collect();
         }
 
-        // Parallel zero-alloc Top-K scan across contiguous 20-byte FileEntry slice.
-        // Bounds per-thread candidate vectors to `keep_per_thread` so typing a single
-        // char like "1" across 1,000,000 files NEVER allocates hundreds of thousands of Vecs!
-        let time_cutoff = compute_time_cutoff(parsed.time_filter, now_secs);
-        let has_name_terms = !parsed.name_terms.is_empty();
-        let has_path_terms = !parsed.path_terms.is_empty();
-        let has_excludes = !parsed.exclude_terms.is_empty();
+        let branch_cutoffs: Vec<Option<(u32, u32)>> = parsed
+            .branches
+            .iter()
+            .map(|b| compute_time_cutoff(b.time_filter, now_secs))
+            .collect();
+        let has_any_text = parsed.has_any_text_terms();
         let entries_len = self.entries.len();
         let keep_k = (limit * 4).clamp(160, 400);
 
@@ -692,31 +725,9 @@ impl CompactIndex {
                     if e.is_deleted() {
                         return local;
                     }
-                    if parsed.only_dirs && !e.is_dir() {
+                    let name = self.entry_name_unchecked(e);
+                    if name.is_empty() {
                         return local;
-                    }
-                    if parsed.only_files && e.is_dir() {
-                        return local;
-                    }
-                    if parsed.only_apps && !e.is_app_item() && e.category() != FileCategory::App {
-                        return local;
-                    }
-                    if let Some(cat) = parsed.category {
-                        if e.category() != cat {
-                            return local;
-                        }
-                    }
-                    if !has_name_terms
-                        && !has_path_terms
-                        && hide_noise_when_empty
-                        && (e.is_noise() || e.is_hidden_or_system())
-                    {
-                        return local;
-                    }
-                    if let Some((min_ts, max_ts)) = time_cutoff {
-                        if e.modified_secs < min_ts || e.modified_secs > max_ts {
-                            return local;
-                        }
                     }
                     let size = if e.is_large_size() {
                         self.large_sizes
@@ -726,66 +737,28 @@ impl CompactIndex {
                     } else {
                         e.size_lo as u64
                     };
-                    if let Some(sf) = parsed.size_filter {
-                        match sf {
-                            SizeFilter::GreaterThan(min_b) if size < min_b => return local,
-                            SizeFilter::LessThan(max_b) if size > max_b => return local,
-                            _ => {}
+
+                    // Evaluate OR branches — keep highest scoring matching branch
+                    let mut best_branch_score: Option<i32> = None;
+                    for (bi, branch) in parsed.branches.iter().enumerate() {
+                        if let Some(sc) = self.eval_branch(
+                            i as u32,
+                            e,
+                            name,
+                            size,
+                            branch,
+                            branch_cutoffs[bi],
+                            hide_noise_when_empty,
+                        ) {
+                            best_branch_score = Some(match best_branch_score {
+                                Some(prev) => prev.max(sc),
+                                None => sc,
+                            });
                         }
                     }
-
-                    let name = self.entry_name_unchecked(e);
-                    if name.is_empty() {
+                    let Some(mut total_score) = best_branch_score else {
                         return local;
-                    }
-
-                    // Extension filter
-                    if !parsed.extensions.is_empty() {
-                        let ext = name
-                            .rsplit_once('.')
-                            .map(|(_, ext)| ext.to_ascii_lowercase())
-                            .unwrap_or_default();
-                        if !parsed.extensions.iter().any(|allowed| allowed == &ext) {
-                            return local;
-                        }
-                    }
-
-                    // Name terms (AND) — ZERO Vec<u16> allocation in hot scan!
-                    let mut total_score = 0i32;
-                    if has_name_terms {
-                        for term in &parsed.name_terms {
-                            let Some(sc) = match_score_only(name, term, e.has_cjk()) else {
-                                return local;
-                            };
-                            total_score += sc;
-                        }
-                    }
-
-                    // Path or exclusion checks (only resolve full path when needed!)
-                    if has_path_terms || has_excludes {
-                        let path_lower = self.resolve_path(i as u32).to_ascii_lowercase();
-                        if has_excludes
-                            && parsed
-                                .exclude_terms
-                                .iter()
-                                .any(|ex| path_lower.contains(ex.as_str()))
-                        {
-                            return local;
-                        }
-                        if has_path_terms {
-                            for pt in &parsed.path_terms {
-                                if !path_lower.contains(pt.as_str()) {
-                                    let matched_seg = path_lower.split('\\').any(|seg| {
-                                        match_score_only(seg, pt, contains_cjk(seg)).is_some()
-                                    });
-                                    if !matched_seg {
-                                        return local;
-                                    }
-                                }
-                                total_score += 80;
-                            }
-                        }
-                    }
+                    };
 
                     // Ranking boosts & penalties
                     if e.is_app_item() {
@@ -813,7 +786,7 @@ impl CompactIndex {
 
                     local.push((i as u32, total_score, e.modified_secs, size));
                     if local.len() >= keep_k * 2 {
-                        local.sort_unstable_by(|a, b| compare_cand(a, b, sort_mode, has_name_terms));
+                        local.sort_unstable_by(|a, b| compare_cand(a, b, sort_mode, has_any_text));
                         local.truncate(keep_k);
                     }
                     local
@@ -822,7 +795,7 @@ impl CompactIndex {
             .reduce(Vec::new, |mut a, mut b| {
                 a.append(&mut b);
                 if a.len() > keep_k * 2 {
-                    a.sort_unstable_by(|x, y| compare_cand(x, y, sort_mode, has_name_terms));
+                    a.sort_unstable_by(|x, y| compare_cand(x, y, sort_mode, has_any_text));
                     a.truncate(keep_k);
                 }
                 a
@@ -832,7 +805,7 @@ impl CompactIndex {
         if let Some(frec) = frecency {
             if candidates.len() > keep_k {
                 candidates.select_nth_unstable_by(keep_k, |a, b| {
-                    compare_cand(a, b, sort_mode, has_name_terms)
+                    compare_cand(a, b, sort_mode, has_any_text)
                 });
                 candidates.truncate(keep_k);
             }
@@ -848,7 +821,7 @@ impl CompactIndex {
                 let nb = self.entry_name(b.0);
                 na.cmp(nb)
             } else {
-                compare_cand(a, b, sort_mode, has_name_terms)
+                compare_cand(a, b, sort_mode, has_any_text)
             }
         });
         candidates.truncate(limit);
@@ -858,12 +831,12 @@ impl CompactIndex {
             .into_iter()
             .map(|(idx, score, _, _)| {
                 let mut indices: Vec<u16> = Vec::new();
-                if has_name_terms {
+                if has_any_text {
                     let e = self.entries[idx as usize];
                     let name = self.entry_name_unchecked(&e);
-                    for term in &parsed.name_terms {
-                        if let Some(m) = match_name_or_pinyin(name, term, e.has_cjk()) {
-                            indices.extend(m.match_indices);
+                    for branch in &parsed.branches {
+                        for matcher in &branch.name_matchers {
+                            collect_highlight_indices(name, matcher, e.has_cjk(), &mut indices);
                         }
                     }
                     indices.sort_unstable();
@@ -872,6 +845,122 @@ impl CompactIndex {
                 self.materialize_result(idx, score, indices)
             })
             .collect()
+    }
+
+    #[inline]
+    fn eval_branch(
+        &self,
+        idx: u32,
+        e: &FileEntry,
+        name: &str,
+        size: u64,
+        branch: &QueryBranch,
+        time_cutoff: Option<(u32, u32)>,
+        hide_noise_when_empty: bool,
+    ) -> Option<i32> {
+        if branch.only_dirs && !e.is_dir() {
+            return None;
+        }
+        if branch.only_files && e.is_dir() {
+            return None;
+        }
+        if branch.only_apps && !e.is_app_item() && e.category() != FileCategory::App {
+            return None;
+        }
+        if let Some(cat) = branch.category {
+            if e.category() != cat {
+                return None;
+            }
+        }
+        if !branch.has_text_terms()
+            && hide_noise_when_empty
+            && (e.is_noise() || e.is_hidden_or_system())
+        {
+            return None;
+        }
+        if let Some((min_ts, max_ts)) = time_cutoff {
+            if e.modified_secs < min_ts || e.modified_secs > max_ts {
+                return None;
+            }
+        }
+        if let Some(sf) = branch.size_filter {
+            match sf {
+                SizeFilter::GreaterThan(min_b) if size < min_b => return None,
+                SizeFilter::LessThan(max_b) if size > max_b => return None,
+                SizeFilter::Between(lo, hi) if size < lo || size > hi => return None,
+                SizeFilter::Empty if size != 0 || e.is_dir() => return None,
+                _ => {}
+            }
+        }
+        if !branch.extensions.is_empty() {
+            let ext = name
+                .rsplit_once('.')
+                .map(|(_, ext)| ext.to_ascii_lowercase())
+                .unwrap_or_default();
+            if !branch.extensions.iter().any(|allowed| allowed == &ext) {
+                return None;
+            }
+        }
+
+        let mut total_score = 0i32;
+        for matcher in &branch.name_matchers {
+            let sc = match matcher {
+                NameMatcher::Normal(term) => match_score_only(name, term, e.has_cjk())?,
+                NameMatcher::ExactPhrase(phrase) => {
+                    if name.to_lowercase().contains(phrase.as_str()) {
+                        620
+                    } else {
+                        return None;
+                    }
+                }
+                NameMatcher::ExactFilename(target) => {
+                    if name.eq_ignore_ascii_case(target) || name.to_lowercase() == *target {
+                        900
+                    } else {
+                        return None;
+                    }
+                }
+                NameMatcher::Wildcard { regex, .. } => {
+                    if regex.is_match(name) {
+                        580
+                    } else {
+                        return None;
+                    }
+                }
+                NameMatcher::Regex { regex, .. } => {
+                    if regex.is_match(name) {
+                        600
+                    } else {
+                        return None;
+                    }
+                }
+            };
+            total_score += sc;
+        }
+
+        if !branch.path_terms.is_empty() || !branch.exclude_terms.is_empty() {
+            let path_lower = self.resolve_path(idx).to_ascii_lowercase();
+            if branch
+                .exclude_terms
+                .iter()
+                .any(|ex| path_lower.contains(ex.as_str()))
+            {
+                return None;
+            }
+            for pt in &branch.path_terms {
+                if !path_lower.contains(pt.as_str()) {
+                    let matched_seg = path_lower
+                        .split('\\')
+                        .any(|seg| match_score_only(seg, pt, contains_cjk(seg)).is_some());
+                    if !matched_seg {
+                        return None;
+                    }
+                }
+                total_score += 80;
+            }
+        }
+
+        Some(total_score)
     }
 
     fn materialize_result(&self, idx: u32, score: i32, match_indices: Vec<u16>) -> SearchResult {
@@ -927,7 +1016,52 @@ fn compute_time_cutoff(tf: Option<TimeFilter>, now_secs: u32) -> Option<(u32, u3
             now_secs.saturating_sub(86400 * 2),
             now_secs.saturating_sub(86400),
         )),
-        TimeFilter::WithinDays(d) => Some((now_secs.saturating_sub(86400u32.saturating_mul(d)), u32::MAX)),
+        TimeFilter::WithinDays(d) => Some((
+            now_secs.saturating_sub(86400u32.saturating_mul(d)),
+            u32::MAX,
+        )),
+        TimeFilter::Range(s, e) => Some((s, e)),
+    }
+}
+
+fn collect_highlight_indices(name: &str, matcher: &NameMatcher, has_cjk: bool, out: &mut Vec<u16>) {
+    match matcher {
+        NameMatcher::Normal(term) => {
+            if let Some(m) = match_name_or_pinyin(name, term, has_cjk) {
+                out.extend(m.match_indices);
+            }
+        }
+        NameMatcher::ExactPhrase(phrase) => {
+            let nl: Vec<char> = name
+                .chars()
+                .map(|c| c.to_lowercase().next().unwrap_or(c))
+                .collect();
+            let pl: Vec<char> = phrase.chars().collect();
+            if pl.len() <= nl.len() {
+                for start in 0..=nl.len() - pl.len() {
+                    if nl[start..start + pl.len()] == pl[..] {
+                        for k in start..start + pl.len() {
+                            out.push(k as u16);
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+        NameMatcher::ExactFilename(_) => {
+            for k in 0..name.chars().count() {
+                out.push(k as u16);
+            }
+        }
+        NameMatcher::Wildcard { regex, .. } | NameMatcher::Regex { regex, .. } => {
+            if let Some(m) = regex.find(name) {
+                let start_ci = name[..m.start()].chars().count();
+                let len_ci = name[m.start()..m.end()].chars().count();
+                for k in start_ci..start_ci + len_ci {
+                    out.push(k as u16);
+                }
+            }
+        }
     }
 }
 

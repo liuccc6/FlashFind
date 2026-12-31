@@ -15,6 +15,7 @@ license = "MIT"
 parking_lot = "0.13"
 pinyin = "0.11"
 rayon = "1.12"
+regex = { version = "1", default-features = false, features = ["std", "perf", "unicode-case", "unicode-perl"] }
 serde = { version = "1", features = ["derive"] }
 toml = "0.8"
 windows = "0.58"

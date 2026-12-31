@@ -11,7 +11,8 @@
 use crate::hooks::hotkey::{
     configure_hooks, install_keyboard_hook, set_launcher_visible_flag, GlobalHookGuard,
     WM_FF_EXPLORER_FAYT_CHAR, WM_FF_INDEX_UPDATED, WM_FF_QUICK_SWITCH_HOTKEY,
-    WM_FF_QUICK_SWITCH_PICK, WM_FF_SEARCH_READY, WM_FF_TOGGLE_LAUNCHER, WM_FF_TRAY_EVENT,
+    WM_FF_QUICK_SWITCH_PICK, WM_FF_SEARCH_READY, WM_FF_SETTINGS_CHANGED, WM_FF_TOGGLE_LAUNCHER,
+    WM_FF_TRAY_EVENT, WM_FF_TRY_QUERY,
 };
 use crate::hooks::quick_switch::{switch_file_dialog_folder, QuickSwitchState};
 use crate::preview::{load_preview, PreviewData};
@@ -26,10 +27,11 @@ use crate::ui::renderer::{
     HISTORY_BAR_HEIGHT, MAX_VISIBLE_ROWS, PILL_BAR_HEIGHT, PREVIEW_EXTRA_WIDTH, ROW_HEIGHT,
     STATUS_BAR_HEIGHT,
 };
+use crate::ui::settings_window::{show_settings_window, take_pending_try_query};
 use crate::ui::theme::Palette;
 use crate::ui::tray::{
     load_app_icon, TrayIcon, CMD_TRAY_ABOUT, CMD_TRAY_AUTOSTART, CMD_TRAY_CONFIG, CMD_TRAY_EXIT,
-    CMD_TRAY_OPEN, CMD_TRAY_REBUILD, CMD_TRAY_SERVICE, CMD_TRAY_TOGGLE_QS,
+    CMD_TRAY_OPEN, CMD_TRAY_REBUILD, CMD_TRAY_SERVICE, CMD_TRAY_SETTINGS, CMD_TRAY_TOGGLE_QS,
 };
 use crate::util::{
     current_ram_mb, get_window_dpi_scale, is_autostart_enabled, set_autostart, should_use_dark_mode,
@@ -97,6 +99,7 @@ struct SearchReq {
     only_dirs: bool,
     only_apps: bool,
     hide_noise: bool,
+    advanced_syntax: bool,
     limit: usize,
 }
 
@@ -288,13 +291,14 @@ pub fn run_launcher(start_minimized: bool) -> Result<(), String> {
                         let t0 = Instant::now();
                         let results = {
                             let guard = worker_engine.index.read();
-                            guard.search(
+                            guard.search_with_syntax(
                                 &req.query,
                                 req.sort_mode,
                                 req.cat_override,
                                 req.only_dirs,
                                 req.only_apps,
                                 req.hide_noise,
+                                req.advanced_syntax,
                                 req.limit,
                                 Some(&worker_frecency),
                             )
@@ -677,6 +681,7 @@ impl LauncherApp {
             only_dirs,
             only_apps,
             hide_noise: self.config.hide_noise_in_recent,
+            advanced_syntax: self.config.enable_advanced_syntax,
             limit: self.config.max_results,
         });
 
@@ -797,6 +802,39 @@ impl LauncherApp {
         }
     }
 
+    /// Reloads config.toml after Settings changes and hot-switches Dark/Light theme live!
+    fn reload_settings_live(&mut self) {
+        let fresh = AppConfig::load_or_create(&AppConfig::config_path());
+        let dark = should_use_dark_mode(fresh.theme);
+        self.palette = if dark { Palette::dark() } else { Palette::light() };
+        self.config = fresh;
+
+        unsafe {
+            let _ = DeleteObject(self.edit_bg_brush);
+            self.edit_bg_brush = CreateSolidBrush(self.palette.input_bg_gdi);
+            let dark_val: i32 = if dark { 1 } else { 0 };
+            let _ = DwmSetWindowAttribute(
+                self.hwnd,
+                DWMWA_USE_IMMERSIVE_DARK_MODE,
+                &dark_val as *const _ as *const _,
+                std::mem::size_of_val(&dark_val) as u32,
+            );
+            if let Some(qs) = self.quick_switch.as_mut() {
+                qs.dark_mode = dark;
+                qs.enabled = self.config.enable_quick_switch;
+            }
+            configure_hooks(
+                self.config.double_ctrl_hotkey,
+                self.config.double_ctrl_interval_ms,
+                self.config.enable_quick_switch,
+                self.config.enable_explorer_fayt,
+            );
+            let _ = InvalidateRect(self.edit_hwnd, None, true);
+            let _ = InvalidateRect(self.hwnd, None, false);
+        }
+        self.schedule_search();
+    }
+
     fn paint(&mut self) {
         let mut rc = RECT::default();
         unsafe {
@@ -833,7 +871,6 @@ impl LauncherApp {
             filter_tab: self.filter_tab,
             sort_mode: self.sort_mode,
             show_preview: self.show_preview,
-            autostart_enabled: is_autostart_enabled(),
             history_suggestions: &self.history_suggestions,
             calc: self.calc_result.as_ref(),
             results: &self.results,
@@ -1028,6 +1065,7 @@ fn handle_mouse_click_safe(
     enum ClickEffect {
         None,
         FillHistory(String),
+        OpenSettings(HWND, AppConfig),
         OpenAbout(flashfind_core::ThemeMode),
         OpenPrimary,
         RunAction,
@@ -1041,23 +1079,12 @@ fn handle_mouse_click_safe(
         let x = px_x as f32 / app.dpi_scale;
         let y = px_y as f32 / app.dpi_scale;
 
-        // 0. Check top-right [开机自启] and [💬 联系/关于] buttons
-        let ar = app.renderer.autostart_btn_rect;
-        if x >= ar.left && x <= ar.right && y >= ar.top && y <= ar.bottom {
-            let target = !is_autostart_enabled();
-            if set_autostart(target) {
-                app.show_toast(if target {
-                    "✓ 已开启开机静默自启动"
-                } else {
-                    "已关闭开机自启动"
-                });
-            } else {
-                app.show_toast("设置开机自启动失败");
-            }
-            return;
-        }
-        let br = app.renderer.about_btn_rect;
-        if x >= br.left && x <= br.right && y >= br.top && y <= br.bottom {
+        // 0. Check top-right [⚙ 设置] and [💬 联系] buttons
+        let set_r = app.renderer.settings_btn_rect;
+        let abt_r = app.renderer.about_btn_rect;
+        if x >= set_r.left && x <= set_r.right && y >= set_r.top && y <= set_r.bottom {
+            ClickEffect::OpenSettings(app.hwnd, app.config.clone())
+        } else if x >= abt_r.left && x <= abt_r.right && y >= abt_r.top && y <= abt_r.bottom {
             ClickEffect::OpenAbout(app.config.theme)
         } else {
         // 1. Check filter pills
@@ -1170,6 +1197,10 @@ fn handle_mouse_click_safe(
     match effect {
         ClickEffect::None => {}
         ClickEffect::FillHistory(q) => fill_query_safe(cell, q),
+        ClickEffect::OpenSettings(main_h, cfg) => {
+            hide_launcher_safe(cell);
+            show_settings_window(main_h, cfg);
+        }
         ClickEffect::OpenAbout(theme) => {
             hide_launcher_safe(cell);
             show_about_window(theme);
@@ -1439,6 +1470,21 @@ unsafe extern "system" fn main_wnd_proc(
                 }
                 return LRESULT(0);
             }
+            WM_FF_SETTINGS_CHANGED => {
+                if let Ok(mut app) = cell.try_borrow_mut() {
+                    app.reload_settings_live();
+                }
+                return LRESULT(0);
+            }
+            WM_FF_TRY_QUERY => {
+                if let Some(q) = take_pending_try_query() {
+                    if let Ok(mut app) = cell.try_borrow_mut() {
+                        app.reload_settings_live();
+                    }
+                    show_launcher_safe(cell, Some(q), None);
+                }
+                return LRESULT(0);
+            }
             WM_HOTKEY => {
                 if wparam.0 as i32 == HOTKEY_ALT_SPACE_ID {
                     if IsWindowVisible(hwnd).as_bool() {
@@ -1641,6 +1687,11 @@ fn handle_tray_command_safe(cell: &RefCell<LauncherApp>, cmd: u32) {
                 let _ = app.config.save(&p);
             }
             open_item(&p.to_string_lossy());
+        }
+        CMD_TRAY_SETTINGS => {
+            if let Ok(app) = cell.try_borrow() {
+                show_settings_window(app.hwnd, app.config.clone());
+            }
         }
         CMD_TRAY_ABOUT => {
             let theme = cell

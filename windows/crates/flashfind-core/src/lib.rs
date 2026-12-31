@@ -15,6 +15,9 @@ pub use index::{
     NO_PARENT,
 };
 pub use pinyin_match::{match_name_or_pinyin, MatchOutcome};
-pub use query::{parse_query, ParsedQuery, SizeFilter, TimeFilter};
+pub use query::{
+    parse_query, parse_query_with_mode, NameMatcher, ParsedQuery, QueryBranch, SizeFilter,
+    TimeFilter,
+};
 pub use search_history::SearchHistory;
 pub use snapshot::{load_snapshot, save_snapshot};

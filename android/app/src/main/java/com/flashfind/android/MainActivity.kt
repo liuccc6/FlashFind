@@ -17,6 +17,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.core.content.ContextCompat
@@ -28,6 +29,7 @@ import com.flashfind.android.data.PinyinEngine
 import com.flashfind.android.data.SearchEngine
 import com.flashfind.android.data.SearchHistoryStore
 import com.flashfind.android.data.SortOrder
+import com.flashfind.android.ui.AppThemePref
 import com.flashfind.android.ui.FlashFindTheme
 import com.flashfind.android.ui.MainScreen
 import com.flashfind.android.ui.MainUiState
@@ -68,9 +70,20 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
-        // Load compact 67 KB offline CJK Pinyin dictionary & local search history
+        // Load compact 67 KB offline CJK Pinyin dictionary, local settings & search history
+        val prefs = getSharedPreferences("flashfind_prefs", MODE_PRIVATE)
+        val savedTheme = runCatching {
+            AppThemePref.valueOf(prefs.getString("theme", AppThemePref.SYSTEM.name) ?: AppThemePref.SYSTEM.name)
+        }.getOrDefault(AppThemePref.SYSTEM)
+        val savedAdv = prefs.getBoolean("advanced_syntax", true)
         historyStore.loadFromPrefs(this)
-        uiState.update { it.copy(historySuggestions = historyStore.suggest("", 6)) }
+        uiState.update {
+            it.copy(
+                themePref = savedTheme,
+                enableAdvancedSyntax = savedAdv,
+                historySuggestions = historyStore.suggest("", 6)
+            )
+        }
         lifecycleScope.launch(Dispatchers.IO) {
             try {
                 assets.open("pinyin_table.bin").use { ins ->
@@ -99,10 +112,15 @@ class MainActivity : ComponentActivity() {
         }
 
         setContent {
-            FlashFindTheme {
-                val granted by hasPermission.collectAsState()
-                val state by uiState.collectAsState()
+            val granted by hasPermission.collectAsState()
+            val state by uiState.collectAsState()
+            val darkTheme = when (state.themePref) {
+                AppThemePref.SYSTEM -> isSystemInDarkTheme()
+                AppThemePref.DARK -> true
+                AppThemePref.LIGHT -> false
+            }
 
+            FlashFindTheme(darkTheme = darkTheme) {
                 if (!granted) {
                     PermissionScreen(onRequestPermission = { requestStoragePermission() })
                 } else {
@@ -141,6 +159,17 @@ class MainActivity : ComponentActivity() {
                         onToggleHideNoise = { hide ->
                             uiState.update { it.copy(hideNoise = hide) }
                             runFilter()
+                        },
+                        onToggleAdvancedSyntax = { enabled ->
+                            getSharedPreferences("flashfind_prefs", MODE_PRIVATE)
+                                .edit().putBoolean("advanced_syntax", enabled).apply()
+                            uiState.update { it.copy(enableAdvancedSyntax = enabled) }
+                            runFilter()
+                        },
+                        onThemeChange = { pref ->
+                            getSharedPreferences("flashfind_prefs", MODE_PRIVATE)
+                                .edit().putString("theme", pref.name).apply()
+                            uiState.update { it.copy(themePref = pref) }
                         },
                         onClearFolderScope = {
                             uiState.update { it.copy(folderScope = null) }
@@ -318,6 +347,7 @@ class MainActivity : ComponentActivity() {
                 sortOrder = snap.sortOrder,
                 hideNoise = snap.hideNoise,
                 folderScopePath = snap.folderScope,
+                advancedSyntax = snap.enableAdvancedSyntax,
                 pinyin = py
             )
             uiState.update { it.copy(hits = hits) }

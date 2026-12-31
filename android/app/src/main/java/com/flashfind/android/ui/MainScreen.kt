@@ -75,11 +75,19 @@ import com.flashfind.android.data.TimeBucket
 import com.flashfind.android.util.FormatUtils
 import com.flashfind.android.util.LocalThumbnailLoader
 
+enum class AppThemePref(val label: String) {
+    SYSTEM("跟随系统"),
+    LIGHT("亮色"),
+    DARK("暗色")
+}
+
 data class MainUiState(
     val query: String = "",
     val category: FileCategory = FileCategory.ALL,
     val sortOrder: SortOrder = SortOrder.MODIFIED_DESC,
     val hideNoise: Boolean = true,
+    val enableAdvancedSyntax: Boolean = true,
+    val themePref: AppThemePref = AppThemePref.SYSTEM,
     val folderScope: String? = null,
     val isScanning: Boolean = true,
     val totalIndexedCount: Int = 0,
@@ -101,6 +109,8 @@ fun MainScreen(
     onCategoryChange: (FileCategory) -> Unit,
     onSortChange: (SortOrder) -> Unit,
     onToggleHideNoise: (Boolean) -> Unit,
+    onToggleAdvancedSyntax: (Boolean) -> Unit,
+    onThemeChange: (AppThemePref) -> Unit,
     onClearFolderScope: () -> Unit,
     onRefresh: () -> Unit,
     onOpenFile: (FileItem) -> Unit,
@@ -421,13 +431,40 @@ fun MainScreen(
     if (showSettings) {
         AlertDialog(
             onDismissRequest = { showSettings = false },
-            title = { Text("闪搜设置 · 关于与联系作者") },
+            title = { Text("⚙ 闪搜设置与高级语法") },
             text = {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .verticalScroll(rememberScrollState())
                 ) {
+                    // 1. Theme Switcher (System / Light / Dark)
+                    Text(
+                        text = "🎨 外观主题",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        AppThemePref.entries.forEach { pref ->
+                            val selected = state.themePref == pref
+                            FilterChip(
+                                selected = selected,
+                                onClick = { onThemeChange(pref) },
+                                label = { Text(pref.label, fontSize = 12.sp) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+                                ),
+                                modifier = Modifier.height(32.dp)
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(10.dp))
+
+                    // 2. Noise Filter & Advanced Syntax Switches
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -436,7 +473,7 @@ fun MainScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Text("自动隐藏缩略图与缓存垃圾", fontWeight = FontWeight.Medium)
                             Text(
-                                "开启后首屏只展示你真正保存的文件",
+                                "首屏只展示你真正保存的文件",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -446,17 +483,85 @@ fun MainScreen(
                             onCheckedChange = onToggleHideNoise
                         )
                     }
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("启用高级搜索语法", fontWeight = FontWeight.Medium)
+                            Text(
+                                "支持 | 或、通配符、正则、大小与时间筛选",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = state.enableAdvancedSyntax,
+                            onCheckedChange = onToggleAdvancedSyntax
+                        )
+                    }
+
+                    Spacer(Modifier.height(10.dp))
+                    HorizontalDivider()
+                    Spacer(Modifier.height(10.dp))
+
+                    // 3. Interactive Advanced Syntax Tutorial (click any example to try!)
                     Text(
-                        text = "已索引文件：${state.totalIndexedCount} 项 · 上次全盘扫描：${state.lastScanMs} ms\n" +
-                            "隐私说明：仅本地存储权限，彻底零联网 · MIT 开源\n" +
+                        text = "📖 高级搜索语法教学（点击示例试用）",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    val tips = listOf(
+                        "或逻辑 |" to "pdf | docx",
+                        "精确短语" to "\"工作 总结\"",
+                        "通配符 * ?" to "2026*.pdf",
+                        "正则表达式" to "regex:^.*\\.(png|jpg)$",
+                        "扩展名筛选" to "ext:pdf;docx",
+                        "修改时间" to "dm:7d",
+                        "文件大小" to "size:1mb..50mb",
+                        "路径与排除" to "path:weixin !tmp"
+                    )
+                    tips.forEach { (title, ex) ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = title,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.Medium
+                            )
+                            FilterChip(
+                                selected = true,
+                                onClick = {
+                                    if (!state.enableAdvancedSyntax) onToggleAdvancedSyntax(true)
+                                    showSettings = false
+                                    onQueryChange(ex)
+                                },
+                                label = { Text(ex, fontSize = 11.sp) },
+                                modifier = Modifier.height(26.dp)
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = "已索引：${state.totalIndexedCount} 项 · 扫描耗时：${state.lastScanMs} ms\n" +
+                            "隐私承诺：仅本地存储权限，彻底零联网 · MIT 开源\n" +
                             "GitHub：github.com/liuccc6/FlashFind",
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Spacer(Modifier.height(14.dp))
-                    HorizontalDivider()
                     Spacer(Modifier.height(12.dp))
+                    HorizontalDivider()
+                    Spacer(Modifier.height(10.dp))
                     Text(
                         text = "💬 联系作者与赞赏支持",
                         style = MaterialTheme.typography.titleSmall,
@@ -477,7 +582,7 @@ fun MainScreen(
                                 contentDescription = "微信联系作者",
                                 contentScale = ContentScale.Fit,
                                 modifier = Modifier
-                                    .size(120.dp)
+                                    .size(116.dp)
                                     .clip(RoundedCornerShape(10.dp))
                             )
                             Spacer(Modifier.height(4.dp))
@@ -493,7 +598,7 @@ fun MainScreen(
                                 contentDescription = "请作者喝杯咖啡",
                                 contentScale = ContentScale.Fit,
                                 modifier = Modifier
-                                    .size(120.dp)
+                                    .size(116.dp)
                                     .clip(RoundedCornerShape(10.dp))
                             )
                             Spacer(Modifier.height(4.dp))

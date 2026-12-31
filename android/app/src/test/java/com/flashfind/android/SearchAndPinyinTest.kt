@@ -124,4 +124,33 @@ class SearchAndPinyinTest {
         assertEquals(listOf("123456", "abc123"), hits)
         assertTrue(store.suggest("123456", 5).isEmpty())
     }
+
+    @Test
+    fun advancedSyntaxSupportsOrWildcardRegexSizeAndToggle() {
+        val py = loadRealPinyinEngine()
+        val now = 1_767_160_000_000L
+        val items = listOf(
+            sampleItem("2026电子发票.pdf", "Download/WeiXin", "pdf", now - 60_000L, size = 2 * 1024 * 1024),
+            sampleItem("季度合同.docx", "Documents", "docx", now - 120_000L, size = 500 * 1024),
+            sampleItem("大视频.mp4", "Movies", "mp4", now - 180_000L, size = 200L * 1024 * 1024)
+        )
+
+        // OR operator
+        val orHits = SearchEngine.search(items, "ext:pdf | ext:docx", FileCategory.ALL, SortOrder.MODIFIED_DESC, true, advancedSyntax = true, nowMs = now, pinyin = py)
+        assertEquals(2, orHits.size)
+
+        // Wildcard + size range
+        val wildHits = SearchEngine.search(items, "2026*.pdf size:1mb..10mb", FileCategory.ALL, SortOrder.MODIFIED_DESC, true, advancedSyntax = true, nowMs = now, pinyin = py)
+        assertEquals(1, wildHits.size)
+        assertEquals("2026电子发票.pdf", wildHits[0].item.name)
+
+        // Regex
+        val rxHits = SearchEngine.search(items, "regex:^季度.*\\.docx$", FileCategory.ALL, SortOrder.MODIFIED_DESC, true, advancedSyntax = true, nowMs = now, pinyin = py)
+        assertEquals(1, rxHits.size)
+        assertEquals("季度合同.docx", rxHits[0].item.name)
+
+        // Disabled mode treats `ext:pdf` literally -> 0 hits
+        val offHits = SearchEngine.search(items, "ext:pdf", FileCategory.ALL, SortOrder.MODIFIED_DESC, true, advancedSyntax = false, nowMs = now, pinyin = py)
+        assertEquals(0, offHits.size)
+    }
 }
