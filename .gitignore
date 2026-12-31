@@ -1,0 +1,14 @@
+# Build outputs & local tooling
+windows/target/
+windows/.cargo/
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/flashfind-release.jks
+dist/
+*.ffdb
+*.tmp
+*.log
+.DS_Store
+Thumbs.db
